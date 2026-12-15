@@ -94,6 +94,11 @@ open dist/TokenBar.app
   - `pricing_catalog.json`：按需更新的开源价格库缓存
 - 彻底卸载只需退出应用，删除 `/Applications/TokenBar.app` 与上述目录即可。
 
+## 社区与致谢
+
+- **[LINUX DO](https://linux.do/)** — 学AI 上L站，真诚、友善、团结、专业，致力于打造新的理想型开源技术交流社区。
+- 感谢开源项目 [ccusage](https://github.com/ccusage/ccusage)（MIT License）在多 Agent 日志解析规范上的贡献。
+
 ## License
 
 MIT License — see [LICENSE](LICENSE) and [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
