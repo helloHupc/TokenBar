@@ -103,7 +103,11 @@ final class AppViewModel {
     }
 
     func applyFilterChange(_ mutate: (inout UsageQueryFilter) -> Void) {
+        let oldRange = filter.resolvedDateRange()
         mutate(&filter)
+        if filter.resolvedDateRange() != oldRange {
+            selectedChartDate = nil
+        }
         scheduleReloadFromDatabase()
     }
 

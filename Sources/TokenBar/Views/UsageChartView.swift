@@ -13,13 +13,13 @@ struct UsageChartView: View {
         Array(Set(points.map(\.date))).sorted()
     }
 
-    /// Evenly spaced X-axis tick labels so 30-day or custom multi-month charts never overlap.
-    private var xAxisTickLabels: [String] {
+    /// Evenly spaced full ISO dates ("YYYY-MM-DD") for X-axis ticks so 30-day or multi-month charts never overlap.
+    private var xAxisTickDates: [String] {
         let dates = distinctDates
         guard !dates.isEmpty else { return [] }
         let maxTicks = 6
         if dates.count <= maxTicks {
-            return dates.map { DateStringCodec.shortLabel($0) }
+            return dates
         }
         var indices: [Int] = []
         let lastIndex = dates.count - 1
@@ -30,7 +30,7 @@ struct UsageChartView: View {
                 indices.append(idx)
             }
         }
-        return indices.map { DateStringCodec.shortLabel(dates[$0]) }
+        return indices.map { dates[$0] }
     }
 
     private var isMultiDayRange: Bool {
@@ -143,11 +143,13 @@ struct UsageChartView: View {
             }
 
             Chart(points) { pt in
+                let isDimmed = viewModel.selectedChartDate != nil && viewModel.selectedChartDate != pt.date
                 BarMark(
-                    x: .value("日期", DateStringCodec.shortLabel(pt.date)),
+                    x: .value("日期", pt.date),
                     y: .value(sortByCost ? "费用" : "Token", sortByCost ? pt.costUSD : Double(pt.totalTokens))
                 )
                 .foregroundStyle(by: .value("Agent", pt.agent))
+                .opacity(isDimmed ? 0.30 : 1.0)
                 .cornerRadius(2.5)
             }
             .chartForegroundStyleScale(
@@ -169,10 +171,10 @@ struct UsageChartView: View {
                 }
             }
             .chartXAxis {
-                AxisMarks(values: xAxisTickLabels) { value in
+                AxisMarks(values: xAxisTickDates) { value in
                     AxisValueLabel {
-                        if let label = value.as(String.self) {
-                            Text(label)
+                        if let fullDate = value.as(String.self) {
+                            Text(DateStringCodec.shortLabel(fullDate))
                                 .font(.system(size: 9.5, design: .monospaced))
                                 .foregroundStyle(.secondary)
                         }
@@ -180,15 +182,20 @@ struct UsageChartView: View {
                 }
             }
             .chartOverlay { proxy in
-                GeometryReader { _ in
+                GeometryReader { geo in
                     Rectangle()
                         .fill(.clear)
                         .contentShape(Rectangle())
                         .onTapGesture { location in
-                            if let shortLabel: String = proxy.value(atX: location.x) {
-                                if let fullDate = distinctDates.first(where: { DateStringCodec.shortLabel($0) == shortLabel }) {
-                                    viewModel.selectedChartDate = (viewModel.selectedChartDate == fullDate) ? nil : fullDate
-                                }
+                            guard let plotAnchor = proxy.plotFrame else { return }
+                            let plotFrame = geo[plotAnchor]
+                            let xInPlot = location.x - plotFrame.origin.x
+                            guard xInPlot >= 0, xInPlot <= plotFrame.width else {
+                                viewModel.selectedChartDate = nil
+                                return
+                            }
+                            if let tappedDate = resolveTappedDate(atPlotX: xInPlot, proxy: proxy) {
+                                viewModel.selectedChartDate = (viewModel.selectedChartDate == tappedDate) ? nil : tappedDate
                             }
                         }
                 }
@@ -197,6 +204,27 @@ struct UsageChartView: View {
         }
         .padding(11)
         .tokenBarCard(cornerRadius: 11)
+    }
+
+    /// Resolves the exact bar date under `xInPlot` (already converted into plotFrame coordinates).
+    /// Matches against the rendered bar centers via `proxy.position(forX:)` for sub-pixel accuracy,
+    /// falling back to `proxy.value(atX:)`.
+    private func resolveTappedDate(atPlotX xInPlot: CGFloat, proxy: ChartProxy) -> String? {
+        var bestDate: String?
+        var bestDistance = CGFloat.greatestFiniteMagnitude
+        for date in distinctDates {
+            if let centerX = proxy.position(forX: date) {
+                let dist = abs(centerX - xInPlot)
+                if dist < bestDistance {
+                    bestDistance = dist
+                    bestDate = date
+                }
+            }
+        }
+        if let bestDate {
+            return bestDate
+        }
+        return proxy.value(atX: xInPlot, as: String.self)
     }
 
     private func summaryForDate(_ date: String) -> (tokens: Int64, cost: Double)? {
