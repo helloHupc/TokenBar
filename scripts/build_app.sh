@@ -96,7 +96,7 @@ if [[ "$INSTALL_TO_APPS" == "true" ]]; then
   TARGET="/Applications/${APP_NAME}.app"
   echo "==> Installing to $TARGET..."
   rm -rf "$TARGET"
-  cp -R "$APP_BUNDLE" "$TARGET"
+  mv "$APP_BUNDLE" "$TARGET"
   echo "==> Installed! Launch with: open \"$TARGET\""
 else
   echo "Run directly: open \"$APP_BUNDLE\""

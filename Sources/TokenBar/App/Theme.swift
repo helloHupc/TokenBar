@@ -107,9 +107,7 @@ struct AccentSegmentedControl<Option: Identifiable & Hashable>: View {
             ForEach(options) { option in
                 let isSelected = (selection == option)
                 Button {
-                    withAnimation(.easeInOut(duration: 0.15)) {
-                        selection = option
-                    }
+                    selection = option
                 } label: {
                     Text(titleProvider(option))
                         .font(.system(size: fontSize, weight: isSelected ? .semibold : .medium))
@@ -129,6 +127,7 @@ struct AccentSegmentedControl<Option: Identifiable & Hashable>: View {
                 .buttonStyle(.plain)
             }
         }
+        .animation(.easeInOut(duration: 0.15), value: selection)
         .padding(3)
         .background(TokenBarTheme.controlTrack, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
     }

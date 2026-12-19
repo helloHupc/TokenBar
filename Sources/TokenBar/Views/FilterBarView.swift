@@ -12,24 +12,7 @@ struct FilterBarView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
-            // 1. Segmented date range tabs
-            AccentSegmentedControl(
-                options: DateRangePreset.allCases,
-                selection: Binding(
-                    get: { viewModel.filter.preset },
-                    set: { newPreset in
-                        if newPreset != .custom {
-                            viewModel.expandedCustomDateEditor = nil
-                        }
-                        viewModel.applyFilterChange { $0.preset = newPreset }
-                    }
-                ),
-                titleProvider: \.title,
-                fontSize: 11.5,
-                verticalPadding: 5.5
-            )
-
-            // 2. Refined custom date range pills + inline graphical calendar
+            // 1. Refined custom date range pills + inline graphical calendar
             if viewModel.filter.preset == .custom {
                 customDateRangeSection
             }
@@ -83,6 +66,7 @@ struct FilterBarView: View {
                     )
                     .textFieldStyle(.plain)
                     .font(.system(size: 11.5))
+                    .autocorrectionDisabled(true)
 
                     if !viewModel.filter.modelSearchText.isEmpty {
                         Button {
@@ -175,13 +159,11 @@ struct FilterBarView: View {
                     dateText: DateStringCodec.format(viewModel.filter.customStartDate),
                     isActive: isEditingStart
                 ) {
-                    withAnimation(.easeInOut(duration: 0.16)) {
-                        if isEditingStart {
-                            viewModel.expandedCustomDateEditor = nil
-                        } else {
-                            viewModel.displayedCalendarMonth = viewModel.filter.customStartDate
-                            viewModel.expandedCustomDateEditor = "start"
-                        }
+                    if isEditingStart {
+                        viewModel.expandedCustomDateEditor = nil
+                    } else {
+                        viewModel.displayedCalendarMonth = viewModel.filter.customStartDate
+                        viewModel.expandedCustomDateEditor = "start"
                     }
                 }
 
@@ -193,13 +175,11 @@ struct FilterBarView: View {
                     dateText: DateStringCodec.format(viewModel.filter.customEndDate),
                     isActive: isEditingEnd
                 ) {
-                    withAnimation(.easeInOut(duration: 0.16)) {
-                        if isEditingEnd {
-                            viewModel.expandedCustomDateEditor = nil
-                        } else {
-                            viewModel.displayedCalendarMonth = viewModel.filter.customEndDate
-                            viewModel.expandedCustomDateEditor = "end"
-                        }
+                    if isEditingEnd {
+                        viewModel.expandedCustomDateEditor = nil
+                    } else {
+                        viewModel.displayedCalendarMonth = viewModel.filter.customEndDate
+                        viewModel.expandedCustomDateEditor = "end"
                     }
                 }
             }
@@ -224,17 +204,12 @@ struct FilterBarView: View {
                                 }
                             }
                         }
-                        withAnimation(.easeInOut(duration: 0.15)) {
-                            viewModel.expandedCustomDateEditor = nil
-                        }
+                        viewModel.expandedCustomDateEditor = nil
                     },
                     onDismiss: {
-                        withAnimation(.easeInOut(duration: 0.15)) {
-                            viewModel.expandedCustomDateEditor = nil
-                        }
+                        viewModel.expandedCustomDateEditor = nil
                     }
                 )
-                .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
     }

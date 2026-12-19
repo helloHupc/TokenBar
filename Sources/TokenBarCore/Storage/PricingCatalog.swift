@@ -1,5 +1,18 @@
 import Foundation
 
+/// Tiny in-memory metadata for the SQLite-backed pricing catalog (~64 bytes instead of ~15-20 MB RAM).
+public struct PricingCatalogMetadata: Sendable, Equatable {
+    public let updatedAt: Date
+    public let sourcesSummary: String
+    public let modelCount: Int
+
+    public init(updatedAt: Date, sourcesSummary: String, modelCount: Int) {
+        self.updatedAt = updatedAt
+        self.sourcesSummary = sourcesSummary
+        self.modelCount = modelCount
+    }
+}
+
 /// Locally cached model pricing catalog fetched on demand from open community sources
 /// (LiteLLM + OpenRouter), completely independent of `ccusage` version updates.
 public struct PricingCatalog: Sendable, Codable, Equatable {

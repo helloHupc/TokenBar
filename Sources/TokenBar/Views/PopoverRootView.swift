@@ -11,20 +11,38 @@ struct PopoverRootView: View {
             case .dashboard:
                 dashboardHeader
                 Divider().opacity(0.6)
-                ScrollView(.vertical, showsIndicators: false) {
-                    VStack(spacing: 12) {
-                        if let err = viewModel.lastErrorMessage {
-                            errorBanner(err)
+                datePresetBar
+                ScrollViewReader { scrollProxy in
+                    ScrollView(.vertical, showsIndicators: false) {
+                        VStack(spacing: 0) {
+                            // Top spacer doubles as the exact y=0 scroll anchor so scrolling to top never clips padding.
+                            Color.clear
+                                .frame(height: 8)
+                                .id("dashboard-top")
+
+                            VStack(spacing: 12) {
+                                if let err = viewModel.lastErrorMessage {
+                                    errorBanner(err)
+                                }
+                                FilterBarView(viewModel: viewModel)
+                                SummaryHeaderView(viewModel: viewModel)
+                                UsageChartView(viewModel: viewModel)
+                                BreakdownListView(viewModel: viewModel)
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.bottom, 12)
                         }
-                        FilterBarView(viewModel: viewModel)
-                        SummaryHeaderView(viewModel: viewModel)
-                        UsageChartView(viewModel: viewModel)
-                        BreakdownListView(viewModel: viewModel)
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 12)
+                    .scrollIndicators(.hidden)
+                    .onChange(of: viewModel.filter.preset) { _, _ in
+                        scrollProxy.scrollTo("dashboard-top", anchor: .top)
+                    }
+                    .onChange(of: viewModel.expandedCustomDateEditor) { _, newValue in
+                        if newValue != nil {
+                            scrollProxy.scrollTo("dashboard-top", anchor: .top)
+                        }
+                    }
                 }
-                .scrollIndicators(.hidden)
                 Divider().opacity(0.6)
                 footerBar
 
@@ -93,6 +111,27 @@ struct PopoverRootView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .background(TokenBarTheme.chromeBackground)
+    }
+
+    private var datePresetBar: some View {
+        AccentSegmentedControl(
+            options: DateRangePreset.allCases,
+            selection: Binding(
+                get: { viewModel.filter.preset },
+                set: { newPreset in
+                    if newPreset != .custom {
+                        viewModel.expandedCustomDateEditor = nil
+                    }
+                    viewModel.applyFilterChange { $0.preset = newPreset }
+                }
+            ),
+            titleProvider: \.title,
+            fontSize: 11.5,
+            verticalPadding: 5.5
+        )
+        .padding(.horizontal, 14)
+        .padding(.top, 10)
+        .padding(.bottom, 4)
     }
 
     private var dateRangeBadgeText: String {

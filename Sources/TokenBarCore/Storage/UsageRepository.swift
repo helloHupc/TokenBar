@@ -81,11 +81,16 @@ public struct UsageRepository: Sendable {
         var byModel: [String: MutableAccum] = [:]
         var byDateAgent: [String: [String: (tokens: Int64, cost: Double)]] = [:]
 
+        // Resolve catalog prices ONLY for unpriced models present in this slice (zero permanent RAM).
+        let unpricedInSlice = Set(filteredRows.filter { $0.missingPricing && pricingOverrides[$0.model] == nil }.map(\.model))
+        let dbCatalogHits = (try? await database.lookupPricingCatalog(forModels: unpricedInSlice)) ?? [:]
+
         for row in filteredRows {
             let (effectiveCost, effectiveMissing, usedCustom, usedCatalog) = resolvePricing(
                 for: row,
                 overrides: pricingOverrides,
-                catalog: pricingCatalog
+                catalog: pricingCatalog,
+                dbCatalogHits: dbCatalogHits
             )
 
             activeDays.insert(row.date)
@@ -268,8 +273,16 @@ public struct UsageRepository: Sendable {
         var cost: Double = 0
         var unpriced: Set<String> = []
 
+        let unpricedToday = Set(rows.filter { $0.missingPricing && pricingOverrides[$0.model] == nil }.map(\.model))
+        let dbCatalogHits = (try? await database.lookupPricingCatalog(forModels: unpricedToday)) ?? [:]
+
         for row in rows {
-            let (c, missing, _, _) = resolvePricing(for: row, overrides: pricingOverrides, catalog: pricingCatalog)
+            let (c, missing, _, _) = resolvePricing(
+                for: row,
+                overrides: pricingOverrides,
+                catalog: pricingCatalog,
+                dbCatalogHits: dbCatalogHits
+            )
             input += row.inputTokens
             output += row.outputTokens
             cacheRead += row.cacheReadTokens
@@ -311,11 +324,19 @@ public struct UsageRepository: Sendable {
             return true
         }
 
+        let unpricedExport = Set(filtered.filter { $0.missingPricing && pricingOverrides[$0.model] == nil }.map(\.model))
+        let dbCatalogHits = (try? await database.lookupPricingCatalog(forModels: unpricedExport)) ?? [:]
+
         var lines: [String] = [
             "date,agent,model,input_tokens,output_tokens,cache_read_tokens,cache_creation_tokens,other_tokens,total_tokens,cost_usd,missing_pricing"
         ]
         for r in filtered {
-            let (cost, missing, _, _) = resolvePricing(for: r, overrides: pricingOverrides, catalog: pricingCatalog)
+            let (cost, missing, _, _) = resolvePricing(
+                for: r,
+                overrides: pricingOverrides,
+                catalog: pricingCatalog,
+                dbCatalogHits: dbCatalogHits
+            )
             let escapedModel = r.model.contains(",") || r.model.contains("\"")
                 ? "\"\(r.model.replacingOccurrences(of: "\"", with: "\"\""))\""
                 : r.model
@@ -327,7 +348,8 @@ public struct UsageRepository: Sendable {
     private func resolvePricing(
         for row: DailyModelUsageRecord,
         overrides: [String: ModelPriceOverride],
-        catalog: PricingCatalog?
+        catalog: PricingCatalog?,
+        dbCatalogHits: [String: ModelPriceOverride]
     ) -> (costUSD: Double, missingPricing: Bool, usedCustom: Bool, usedCatalog: Bool) {
         // Tier 1: User's manual custom price override always wins.
         if let override = overrides[row.model] {
@@ -339,8 +361,8 @@ public struct UsageRepository: Sendable {
             )
             return (cost, false, true, false)
         }
-        // Tier 2: Independent online pricing catalog fills in any model missing from ccusage's offline table.
-        if row.missingPricing, let catalogPrice = catalog?.lookup(modelName: row.model) {
+        // Tier 2: Independent online pricing catalog (SQLite-indexed or passed-in) fills in unpriced models.
+        if row.missingPricing, let catalogPrice = dbCatalogHits[row.model] ?? catalog?.lookup(modelName: row.model) {
             let cost = catalogPrice.computeCostUSD(
                 inputTokens: row.inputTokens,
                 outputTokens: row.outputTokens,

@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import SwiftUI
 import TokenBarCore
 
@@ -101,6 +102,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         if popover.contentViewController == nil {
             let rootView = PopoverRootView(viewModel: viewModel)
             let hosting = NSHostingController(rootView: rootView)
+            hosting.sizingOptions = []
             hosting.preferredContentSize = NSSize(width: 448, height: 590)
             popover.contentViewController = hosting
         }
@@ -134,13 +136,15 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         if hasPendingStatusBarUpdate {
             updateStatusButton(forceImmediate: true)
         }
-        // Release SwiftUI hosting view hierarchy shortly after closing to keep idle RSS minimal (~15-22 MB).
+        // Release SwiftUI hosting view hierarchy & reclaim malloc pages shortly after closing.
         let work = DispatchWorkItem { [weak self] in
             guard let self, !self.popover.isShown else { return }
             self.popover.contentViewController = nil
+            self.viewModel.releaseTransientViewMemory()
+            malloc_zone_pressure_relief(nil, 0)
         }
         teardownWorkItem = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 15, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8, execute: work)
     }
 
     private func startOutsideClickMonitor() {

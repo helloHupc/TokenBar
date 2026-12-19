@@ -98,6 +98,15 @@ public actor SQLiteDatabase {
                 key   TEXT PRIMARY KEY,
                 value TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS pricing_catalog (
+                model_key                TEXT PRIMARY KEY,
+                model_name               TEXT NOT NULL,
+                input_per_million        REAL NOT NULL DEFAULT 0,
+                output_per_million       REAL NOT NULL DEFAULT 0,
+                cache_read_per_million   REAL NOT NULL DEFAULT 0,
+                cache_create_per_million REAL NOT NULL DEFAULT 0
+            );
         """)
     }
 
@@ -173,6 +182,118 @@ public actor SQLiteDatabase {
                 }
             }
         }
+        // Keep WAL file truncated so disk & mapped memory stay minimal.
+        try? execute("PRAGMA wal_checkpoint(TRUNCATE);")
+    }
+
+    public func replacePricingCatalog(_ catalog: PricingCatalog) throws {
+        guard let db else { throw SQLiteError.executeFailed("Database closed") }
+        try inTransaction {
+            try execute("DELETE FROM pricing_catalog;")
+            let insertSQL = """
+                INSERT OR REPLACE INTO pricing_catalog (
+                    model_key, model_name,
+                    input_per_million, output_per_million, cache_read_per_million, cache_create_per_million
+                ) VALUES (?, ?, ?, ?, ?, ?);
+            """
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(db, insertSQL, -1, &stmt, nil) == SQLITE_OK else {
+                throw SQLiteError.prepareFailed(String(cString: sqlite3_errmsg(db)))
+            }
+            defer { sqlite3_finalize(stmt) }
+
+            for (key, entry) in catalog.entries {
+                sqlite3_reset(stmt)
+                sqlite3_clear_bindings(stmt)
+                bind([
+                    .text(key),
+                    .text(entry.modelName),
+                    .double(entry.inputPerMillionUSD),
+                    .double(entry.outputPerMillionUSD),
+                    .double(entry.cacheReadPerMillionUSD),
+                    .double(entry.cacheCreationPerMillionUSD)
+                ], to: stmt)
+                let rc = sqlite3_step(stmt)
+                if rc != SQLITE_DONE {
+                    throw SQLiteError.stepFailed(String(cString: sqlite3_errmsg(db)))
+                }
+            }
+            try setSyncState(String(catalog.updatedAt.timeIntervalSince1970), forKey: "pricing_catalog_updated_at")
+            try setSyncState(catalog.sources.joined(separator: " + "), forKey: "pricing_catalog_sources")
+            try setSyncState(String(catalog.entries.count), forKey: "pricing_catalog_count")
+        }
+        try? execute("PRAGMA wal_checkpoint(TRUNCATE);")
+        try? execute("PRAGMA shrink_memory;")
+    }
+
+    public func lookupPricingCatalog(forModels models: Set<String>) throws -> [String: ModelPriceOverride] {
+        guard let db, !models.isEmpty else { return [:] }
+        var allCandidates: Set<String> = []
+        var candidatesByModel: [String: [String]] = [:]
+        for model in models {
+            let cands = PricingCatalog.lookupCandidates(for: model)
+            candidatesByModel[model] = cands
+            for c in cands { allCandidates.insert(c) }
+        }
+        guard !allCandidates.isEmpty else { return [:] }
+
+        let orderedCandidates = Array(allCandidates)
+        let placeholders = Array(repeating: "?", count: orderedCandidates.count).joined(separator: ",")
+        let sql = """
+            SELECT model_key, model_name,
+                   input_per_million, output_per_million, cache_read_per_million, cache_create_per_million
+            FROM pricing_catalog
+            WHERE model_key IN (\(placeholders));
+        """
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
+            throw SQLiteError.prepareFailed(String(cString: sqlite3_errmsg(db)))
+        }
+        defer { sqlite3_finalize(stmt) }
+        bind(orderedCandidates.map { .text($0) }, to: stmt)
+
+        var hitsByKey: [String: ModelPriceOverride] = [:]
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            let key = columnText(stmt, 0)
+            hitsByKey[key] = ModelPriceOverride(
+                modelName: columnText(stmt, 1),
+                inputPerMillionUSD: sqlite3_column_double(stmt, 2),
+                outputPerMillionUSD: sqlite3_column_double(stmt, 3),
+                cacheReadPerMillionUSD: sqlite3_column_double(stmt, 4),
+                cacheCreationPerMillionUSD: sqlite3_column_double(stmt, 5)
+            )
+        }
+
+        var resolved: [String: ModelPriceOverride] = [:]
+        for (model, cands) in candidatesByModel {
+            for c in cands {
+                if let hit = hitsByKey[c] {
+                    resolved[model] = hit
+                    break
+                }
+            }
+        }
+        return resolved
+    }
+
+    public func pricingCatalogMetadata() throws -> PricingCatalogMetadata? {
+        guard let countRaw = try getSyncState(forKey: "pricing_catalog_count"),
+              let count = Int(countRaw), count > 0 else {
+            return nil
+        }
+        let updatedAt: Date
+        if let tsRaw = try getSyncState(forKey: "pricing_catalog_updated_at"), let ts = Double(tsRaw) {
+            updatedAt = Date(timeIntervalSince1970: ts)
+        } else {
+            updatedAt = Date()
+        }
+        let sources = (try getSyncState(forKey: "pricing_catalog_sources")) ?? ""
+        return PricingCatalogMetadata(updatedAt: updatedAt, sourcesSummary: sources, modelCount: count)
+    }
+
+    public func shrinkMemory() {
+        try? execute("PRAGMA wal_checkpoint(PASSIVE);")
+        try? execute("PRAGMA shrink_memory;")
     }
 
     public func fetchUsageRecords(from startDate: String, to endDate: String) throws -> [DailyModelUsageRecord] {

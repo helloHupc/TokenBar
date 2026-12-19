@@ -325,5 +325,18 @@ struct TokenBarCoreTests {
         #expect(catalogSnap.totals.unpricedModels.isEmpty)
         #expect(catalogSnap.modelSummaries[0].usedCatalogPricing == true)
         #expect(catalogSnap.modelSummaries[0].usedCustomPricing == false)
+
+        // Verify SQLite-backed pricing_catalog lookup works with zero in-memory catalog (pricingCatalog: nil)
+        try await db.replacePricingCatalog(catalog)
+        let dbMeta = try #require(try await db.pricingCatalogMetadata())
+        #expect(dbMeta.modelCount == parsed.count)
+        let dbCatalogSnap = try await repo.queryDashboard(
+            filter: UsageQueryFilter(preset: .today),
+            pricingOverrides: [:],
+            pricingCatalog: nil,
+            now: now
+        )
+        #expect(abs(dbCatalogSnap.totals.costUSD - 16.0) < 1e-6)
+        #expect(dbCatalogSnap.modelSummaries[0].usedCatalogPricing == true)
     }
 }

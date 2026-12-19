@@ -120,8 +120,12 @@ struct UsageChartView: View {
                 if let selectedDate = viewModel.selectedChartDate,
                    let daySummary = summaryForDate(selectedDate) {
                     Button {
-                        viewModel.selectSingleDay(selectedDate)
-                        viewModel.selectedChartDate = nil
+                        // Defer structural transition to next main-actor turn so button mouse-up completes cleanly
+                        // before this button and multiDayTrendCard are torn down.
+                        let targetDate = selectedDate
+                        Task { @MainActor in
+                            viewModel.selectSingleDay(targetDate)
+                        }
                     } label: {
                         HStack(spacing: 4) {
                             Text("\(DateStringCodec.shortLabel(selectedDate)): \(sortByCost ? UsageFormatters.formatCostUSD(daySummary.cost) : UsageFormatters.formatTokens(daySummary.tokens))")
@@ -201,6 +205,7 @@ struct UsageChartView: View {
                 }
             }
             .frame(height: 118)
+            .clipped()
         }
         .padding(11)
         .tokenBarCard(cornerRadius: 11)

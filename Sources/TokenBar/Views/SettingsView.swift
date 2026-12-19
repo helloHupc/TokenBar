@@ -202,8 +202,8 @@ struct SettingsView: View {
                                 .font(.system(size: 10))
                                 .foregroundStyle(.secondary)
                                 .lineLimit(2)
-                        } else if let catalog = viewModel.pricingCatalog {
-                            Text("已缓存 \(catalog.modelCount) 条 · \(UsageFormatters.formatRelativeSync(catalog.updatedAt))")
+                        } else if let catalogMeta = viewModel.pricingCatalogMeta {
+                            Text("已缓存 \(catalogMeta.modelCount) 条 · \(UsageFormatters.formatRelativeSync(catalogMeta.updatedAt))")
                                 .font(.system(size: 10))
                                 .foregroundStyle(.secondary)
                         } else {
@@ -276,6 +276,7 @@ struct SettingsView: View {
                     TextField("模型名称（如 gpt-6.3-astra）", text: $viewModel.pricingModelNameInput)
                         .textFieldStyle(.roundedBorder)
                         .font(.system(size: 11.5))
+                        .autocorrectionDisabled(true)
 
                     HStack(spacing: 6) {
                         priceField("Input", text: $viewModel.pricingInputText)
@@ -388,6 +389,7 @@ struct SettingsView: View {
                         TextField("/path/to/ccusage", text: $viewModel.customPathInput)
                             .textFieldStyle(.roundedBorder)
                             .font(.system(size: 11, design: .monospaced))
+                            .autocorrectionDisabled(true)
                         Button("应用") {
                             viewModel.updatePreferences { $0.customCCUsagePath = viewModel.customPathInput }
                         }
@@ -605,6 +607,7 @@ struct SettingsView: View {
             TextField("0", text: text)
                 .textFieldStyle(.roundedBorder)
                 .font(.system(size: 11, design: .monospaced))
+                .autocorrectionDisabled(true)
         }
     }
 

@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import Foundation
 import Observation
 import ServiceManagement
@@ -45,10 +46,10 @@ final class AppViewModel {
     var totalStoredRows: Int64 = 0
     var unpricedModels: [String] = []
 
-    // Persisted settings & custom pricing
+    // Persisted settings & custom pricing (only 64-byte catalog metadata stays in RAM; 10k+ entries live in SQLite)
     var preferences: AppPreferences
     var pricingOverrides: [String: ModelPriceOverride]
-    var pricingCatalog: PricingCatalog?
+    var pricingCatalogMeta: PricingCatalogMetadata?
     var isUpdatingPricingCatalog: Bool = false
     var pricingCatalogStatusText: String?
     var launchAtLoginEnabled: Bool = false
@@ -63,6 +64,7 @@ final class AppViewModel {
     private let syncCoordinator: SyncCoordinator
     private var backgroundTimer: Timer?
     private var reloadTask: Task<Void, Never>?
+    private var reloadGeneration: UInt64 = 0
 
     init() throws {
         let store = SettingsStore()
@@ -70,7 +72,6 @@ final class AppViewModel {
         let loadedPrefs = store.loadPreferences()
         self.preferences = loadedPrefs
         self.pricingOverrides = store.loadPricingOverrides()
-        self.pricingCatalog = store.loadPricingCatalog()
 
         let db = try SQLiteDatabase(path: store.databasePath)
         self.database = db
@@ -88,10 +89,41 @@ final class AppViewModel {
 
     func bootstrap() {
         Task {
+            await migrateLegacyPricingCatalogIfNeeded()
+            self.pricingCatalogMeta = try? await database.pricingCatalogMetadata()
             self.collectorInfo = await syncCoordinator.resolvedCollectorInfo()
             self.lastSyncDate = await syncCoordinator.lastSyncTimestamp()
-            await reloadFromDatabase()
+            await reloadTodayOnly()
             await syncIfNeeded(forceFull: false, ignoreDirtyCheck: false)
+        }
+    }
+
+    private func migrateLegacyPricingCatalogIfNeeded() async {
+        let existingMeta = try? await database.pricingCatalogMetadata()
+        if existingMeta == nil, let legacy = settingsStore.loadPricingCatalog() {
+            try? await database.replacePricingCatalog(legacy)
+            settingsStore.removeLegacyPricingCatalogFile()
+            malloc_zone_pressure_relief(nil, 0)
+        }
+    }
+
+    func releaseTransientViewMemory() {
+        snapshot = .empty
+        selectedChartDate = nil
+        expandedCustomDateEditor = nil
+        Task(priority: .utility) {
+            await database.shrinkMemory()
+            malloc_zone_pressure_relief(nil, 0)
+        }
+    }
+
+    func reloadTodayOnly() async {
+        do {
+            let today = try await repository.todayQuickSummary(pricingOverrides: pricingOverrides)
+            self.todayTotals = today
+            onStatusBarNeedsUpdate?()
+        } catch {
+            self.lastErrorMessage = error.localizedDescription
         }
     }
 
@@ -120,6 +152,9 @@ final class AppViewModel {
 
     func selectSingleDay(_ dateString: String) {
         guard let parsed = DateStringCodec.parse(dateString) else { return }
+        selectedChartDate = nil
+        expandedCustomDateEditor = nil
+        displayedCalendarMonth = parsed
         filter.preset = .custom
         filter.customStartDate = parsed
         filter.customEndDate = parsed
@@ -134,33 +169,43 @@ final class AppViewModel {
     }
 
     func reloadFromDatabase() async {
+        reloadGeneration &+= 1
+        let gen = reloadGeneration
         do {
             let currentFilter = self.filter
             let currentOverrides = self.pricingOverrides
-            let currentCatalog = self.pricingCatalog
             async let snapTask = repository.queryDashboard(
                 filter: currentFilter,
-                pricingOverrides: currentOverrides,
-                pricingCatalog: currentCatalog
+                pricingOverrides: currentOverrides
             )
             async let todayTask = repository.todayQuickSummary(
-                pricingOverrides: currentOverrides,
-                pricingCatalog: currentCatalog
+                pricingOverrides: currentOverrides
             )
             async let unpricedTask = database.fetchUnpricedModels()
             async let countTask = database.rowCount()
             async let sizeTask = database.databaseFileSizeBytes()
+            async let metaTask = database.pricingCatalogMetadata()
 
-            let (snap, today, rawUnpriced, rows, dbBytes) = try await (snapTask, todayTask, unpricedTask, countTask, sizeTask)
+            let (snap, today, rawUnpriced, rows, dbBytes, catalogMeta) = try await (
+                snapTask, todayTask, unpricedTask, countTask, sizeTask, metaTask
+            )
+            guard gen == reloadGeneration, !Task.isCancelled else { return }
+
+            let unpricedCandidates = Set(rawUnpriced.filter { currentOverrides[$0] == nil })
+            let catalogCovered = (try? await database.lookupPricingCatalog(forModels: unpricedCandidates)) ?? [:]
+            guard gen == reloadGeneration, !Task.isCancelled else { return }
+
             self.snapshot = snap
             self.todayTotals = today
+            self.pricingCatalogMeta = catalogMeta
             self.unpricedModels = rawUnpriced.filter { model in
-                currentOverrides[model] == nil && currentCatalog?.lookup(modelName: model) == nil
+                currentOverrides[model] == nil && catalogCovered[model] == nil
             }
             self.totalStoredRows = rows
             self.databaseSizeBytes = dbBytes
             onStatusBarNeedsUpdate?()
         } catch {
+            guard gen == reloadGeneration else { return }
             self.lastErrorMessage = error.localizedDescription
         }
     }
@@ -173,10 +218,14 @@ final class AppViewModel {
 
         do {
             let catalog = try await PricingCatalogUpdater.fetchLatestCatalog()
-            try settingsStore.savePricingCatalog(catalog)
-            self.pricingCatalog = catalog
-            self.pricingCatalogStatusText = "已更新 \(catalog.modelCount) 条单价（\(catalog.sources.joined(separator: " + "))）"
+            let count = catalog.modelCount
+            let sources = catalog.sources.joined(separator: " + ")
+            try await database.replacePricingCatalog(catalog)
+            settingsStore.removeLegacyPricingCatalogFile()
+            self.pricingCatalogMeta = try? await database.pricingCatalogMetadata()
+            self.pricingCatalogStatusText = "已更新 \(count) 条单价（\(sources)）"
             await reloadFromDatabase()
+            malloc_zone_pressure_relief(nil, 0)
         } catch {
             self.pricingCatalogStatusText = error.localizedDescription
         }
@@ -320,8 +369,7 @@ final class AppViewModel {
             do {
                 let csv = try await repository.exportCSV(
                     filter: filter,
-                    pricingOverrides: pricingOverrides,
-                    pricingCatalog: pricingCatalog
+                    pricingOverrides: pricingOverrides
                 )
                 let range = filter.resolvedDateRange()
                 let panel = NSSavePanel()

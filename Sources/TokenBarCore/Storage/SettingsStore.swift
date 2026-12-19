@@ -89,4 +89,10 @@ public final class SettingsStore: @unchecked Sendable {
         try FileManager.default.createDirectory(at: baseDirectory, withIntermediateDirectories: true)
         try data.write(to: catalogURL, options: .atomic)
     }
+
+    public func removeLegacyPricingCatalogFile() {
+        lock.lock()
+        defer { lock.unlock() }
+        try? FileManager.default.removeItem(at: catalogURL)
+    }
 }
